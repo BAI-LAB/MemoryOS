@@ -41,29 +41,25 @@ class Retriever:
             top_k_sessions=top_k_sessions
         )
         
-        # Use a heap to get top N pages across all relevant sessions based on their scores
-        top_pages_heap = []
-        page_counter = 0  # Add counter to ensure unique comparison
-        for session_match in matched_sessions:
-            for page_match in session_match.get("matched_pages", []):
-                page_data = page_match["page_data"]
-                page_score = page_match["score"] # Using the page score directly
-                
-                # Add session relevance score to page score or combine them?
-                # For now, using page_score. Could be: page_score * session_match["session_relevance_score"]
-                combined_score = page_score # Potentially adjust with session_relevance_score
-
-                if len(top_pages_heap) < self.retrieval_queue_capacity:
-                    heapq.heappush(top_pages_heap, (combined_score, page_counter, page_data))
-                    page_counter += 1
-                elif combined_score > top_pages_heap[0][0]: # If current page is better than the worst in heap
-                    heapq.heappop(top_pages_heap)
-                    heapq.heappush(top_pages_heap, (combined_score, page_counter, page_data))
-                    page_counter += 1
-        
-        # Extract pages from heap, already sorted by heapq property (smallest first)
-        # We want highest scores, so either use a max-heap or sort after popping from min-heap.
-        retrieved_pages = [item[2] for item in sorted(top_pages_heap, key=lambda x: x[0], reverse=True)]
+        # A page can belong to several topics. Each session already returns
+        # matches in descending score order, so the first hit for an ID wins.
+        ranked_pages = heapq.merge(
+            *(session.get("matched_pages", []) for session in matched_sessions),
+            key=lambda match: match["score"],
+            reverse=True,
+        )
+        retrieved_pages = []
+        seen_ids = set()
+        for match in ranked_pages:
+            if len(retrieved_pages) >= self.retrieval_queue_capacity:
+                break
+            page = match["page_data"]
+            page_id = page.get("page_id")
+            if page_id is not None:
+                if page_id in seen_ids:
+                    continue
+                seen_ids.add(page_id)
+            retrieved_pages.append(page)
         print(f"Retriever: Mid-term memory recalled {len(retrieved_pages)} pages.")
         return retrieved_pages
 
